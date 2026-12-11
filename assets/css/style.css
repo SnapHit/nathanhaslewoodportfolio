@@ -92,10 +92,14 @@ html.arcade{background:#04070e;color-scheme:dark}
    paints it opaque. A child that declares a scheme of its own, even light dark with a
    prefers-color-scheme rule behind it, is unaffected either way: measured. Measured on this page with a stub child that declares nothing: the cabinet
    went from #04070e to pure white, because .hero-game-frame's own near black background stopped
-   showing through. These documents are snap-hit.online's, not this site's, so what they declare
-   is not ours to rely on, and a white rectangle in a cabinet is the exact defect this version
-   exists to remove. A child that does set its own ground renders identically either way, which
-   was measured too. */
+   showing through. These documents are the hero frame on snap-hit.online and the three games'
+   own live sites, none of them this site's, so what they declare is not ours to rely on, and a
+   white rectangle in a cabinet is the exact defect this version exists to remove. A child that
+   does set its own ground renders identically either way, which was measured too.
+   Still load bearing after the cabinets were repointed at the live games. Of those three,
+   driftfever.com declares color-scheme dark in its own CSS and hurtle.site declares it in a meta
+   tag, so both are unaffected either way, but beakdown.fun declares no scheme at all and is
+   exactly the child this rule exists for. */
 body.arcade iframe{color-scheme:light}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 body{

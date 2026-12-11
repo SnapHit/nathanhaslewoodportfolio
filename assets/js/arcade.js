@@ -13,7 +13,12 @@
    real game; what you lose is the demo playing in the screen.
 
    Nothing loads until it is asked for. Three live canvases on one page would
-   cook a phone, and Drift Fever alone is 1.5MB.
+   cook a phone, and from the repointing each cabinet frames the game's own live
+   site rather than a single file copy held on snap-hit.online, so two of the
+   three now fetch sub resources rather than arriving whole. Measured in a
+   cabinet at 390px, a cold tap costs 97 requests and 778,551 bytes on
+   driftfever.com, 25 requests and 398,299 bytes on hurtle.site, and 1 request
+   and 32,668 bytes on beakdown.fun, which is still a single document.
 
    From v1.33 this file drives /puzzles/ as well, which frames three light web
    apps rather than three canvas games. That page marks each frame data-sh-auto,
