@@ -309,19 +309,57 @@
      from 1.2 to 13.9 per cent and the share that is genuinely bright from 0.00 to 0.85 per
      cent, against Google's 1.05. */
   var narrow = size.w < 700;
-  var spreadX = narrow ? 26 : 60;
-  var count = narrow ? 280 : 500;
-  var geometry = new THREE.BufferGeometry();
-  var renderPos = new Float32Array(count * 3);   // what is drawn: base + drift + repel
-  var basePos = new Float32Array(count * 3);     // formation position, lerps toward target
-  var targetPos = new Float32Array(count * 3);
-  var repelOff = new Float32Array(count * 2);    // current pointer displacement
-  var phase = new Float32Array(count);
-  var freqA = new Float32Array(count);
-  var freqB = new Float32Array(count);
-  var ampScale = new Float32Array(count);
 
-  for (var i = 0; i < count; i++) {
+  /* The spread has to reach as far as the camera can see, and what the camera sees across
+     is not a constant. visH is fixed, because it depends only on the field of view and the
+     camera's distance, so the vertical spread below never needed to move. visW is visH times
+     the aspect ratio, so it tracks the shape of the viewport: 21.3 units at 390x844, 73.6 at
+     1280x800, and 99.6 at 844x390. A phone turned sideways shows a view 4.7 times wider than
+     the same phone upright.
+
+     Until v1.40.0 the spread was a constant picked off a width breakpoint, so rotating a
+     phone widened the view and left the field where it was: 60 units of field in a 99.6 unit
+     view, centred, with the outer fifth of each side empty. That is the band down the middle
+     of the screen this version fixes.
+
+     Reach is spread plus drift, since drift carries a particle up to driftAmp times ampScale
+     past its base, about 4.6 units at the person state's amplitude and so 9.2 across. The
+     spread only has to make up the difference, and only where there is one: at 390x844 and
+     860x800 the old constants already covered the view and are left exactly as they were.
+     1280x800 was 4.4 units short and moves by seven per cent. A phone in landscape was 30
+     units short if the page loaded that way and 64 short if it was loaded in portrait and
+     turned, because narrow is read once at startup and never read again. */
+  var DRIFT_REACH = 9.2;
+  var baseSpread = narrow ? 26 : 60;
+  var baseCount = narrow ? 280 : 500;
+  var MAX_COUNT = 700;
+
+  function worldWidth() {
+    var vis = 2 * camera.position.z * Math.tan((camera.fov * Math.PI / 180) / 2);
+    return vis * camera.aspect;
+  }
+  function spreadFor() { return Math.max(baseSpread, worldWidth() - DRIFT_REACH); }
+  /* Density is held, not raised: the count rises in the same proportion as the spread, so a
+     wider field is the same cloud stretched rather than a thinner one. Capped, because the
+     link search is O(n squared) and 700 is already twice the pair checks of 500. */
+  function countFor(sp) { return Math.min(MAX_COUNT, Math.round(baseCount * sp / baseSpread)); }
+
+  var spreadX = spreadFor();
+  var count = countFor(spreadX);
+  /* Allocated at the cap and drawn with setDrawRange, the way the line mesh already works,
+     so a rotation can change how many particles are active without rebuilding the geometry.
+     Every slot is seeded, so a slot that comes into use on rotation is already placed. */
+  var geometry = new THREE.BufferGeometry();
+  var renderPos = new Float32Array(MAX_COUNT * 3);   // what is drawn: base + drift + repel
+  var basePos = new Float32Array(MAX_COUNT * 3);     // formation position, lerps toward target
+  var targetPos = new Float32Array(MAX_COUNT * 3);
+  var repelOff = new Float32Array(MAX_COUNT * 2);    // current pointer displacement
+  var phase = new Float32Array(MAX_COUNT);
+  var freqA = new Float32Array(MAX_COUNT);
+  var freqB = new Float32Array(MAX_COUNT);
+  var ampScale = new Float32Array(MAX_COUNT);
+
+  for (var i = 0; i < MAX_COUNT; i++) {
     var x = (Math.random() - 0.5) * spreadX;
     var y = (Math.random() - 0.5) * 40;
     var z = (Math.random() - 0.5) * 20;
@@ -334,6 +372,7 @@
     ampScale[i] = 0.55 + Math.random() * 0.9;
   }
   geometry.setAttribute('position', new THREE.BufferAttribute(renderPos, 3));
+  geometry.setDrawRange(0, count);
 
   var modeConfigs = {
     person: { color: new THREE.Color('#ffb547'), lineOpacity: 0.00, threshold: 0,   driftAmp: 3.2, mode: 'organic' },
@@ -364,7 +403,13 @@
      Person draws no links at all, so its per frame cost is the particle loop and nothing
      else, and that is now true through the first quarter of the drag as well rather than at
      rest only. */
-  var SEGMENT_BUDGET = { person: 0, google: narrow ? 840 : 1580, ai: narrow ? 126 : 237 };
+  var SEG_PER_PARTICLE = { person: 0, google: narrow ? 3.0 : 3.16, ai: narrow ? 0.45 : 0.474 };
+  var SEGMENT_BUDGET = { person: 0, google: 0, ai: 0 };
+  function budgetFor(n) {
+    SEGMENT_BUDGET.google = Math.round(SEG_PER_PARTICLE.google * n);
+    SEGMENT_BUDGET.ai = Math.round(SEG_PER_PARTICLE.ai * n);
+  }
+  budgetFor(count);
   /* AI is the quietest state, not the busiest. Its argument is that an assistant receives
      linear text and nothing else; a swarming field behind that contradicts the point. It is
      also the state with the most text on screen, so it is the worst place to put light. */
@@ -488,16 +533,22 @@
      particles went on being repelled from wherever the cursor was when it left the window. */
   document.addEventListener('mouseleave', function () { pointer.active = false; });
 
-  /* 4. Mode switching */
-  window.setReaderMode = function (modeKey) {
+  /* 4. Mode switching
+     The layout is its own function because a rotation has to be able to re-lay the current
+     formation without going through setReaderMode, which returns early on the mode it is
+     already in. */
+  function layout(modeKey) {
     var config = modeConfigs[modeKey];
-    if (!config || modeKey === currentMode) return;
-    currentMode = modeKey;
-
+    if (!config) return;
+    /* Columns are added to span the spread; the gap is held. Spacing the lattice out
+       instead would push neighbours past the link threshold and the mesh would come
+       apart. Clamped up from the old constants so no width that already covered its
+       view loses a column: 10 and 22 are what 390x844 and 1280x800 had. */
+    var gapX = narrow ? 2.5 : 3.0;
+    var baseCols = narrow ? 10 : 22;
+    var cols = Math.max(baseCols, Math.round(spreadX / gapX));
     for (var i = 0; i < count; i++) {
       if (config.mode === 'grid') {
-        var cols = narrow ? 10 : 22;
-        var gapX = narrow ? 2.5 : 3.0;
         targetPos[i * 3] = ((i % cols) - cols / 2) * gapX;
         targetPos[i * 3 + 1] = (Math.floor(i / cols) - (count / cols) / 2) * 2.6;
         targetPos[i * 3 + 2] = 0;
@@ -507,6 +558,13 @@
         targetPos[i * 3 + 2] = (Math.random() - 0.5) * 20;
       }
     }
+  }
+
+  window.setReaderMode = function (modeKey) {
+    var config = modeConfigs[modeKey];
+    if (!config || modeKey === currentMode) return;
+    currentMode = modeKey;
+    layout(modeKey);
   };
 
   /* 5. Animation */
@@ -646,11 +704,34 @@
   /* 6. Resize with the viewport. It used to be a ResizeObserver on the hero, because the
      canvas was the hero's own size; the canvas is the viewport now, and since v1.23.0 so is
      everything a reader sees of it. */
+  /* Rotating a phone changes the aspect and nothing else, so the camera sees a different
+     width with the same canvas. The spread, the count and the grid all follow from that
+     width, so all three are recomputed here. Existing positions are scaled rather than
+     reseeded: the field stretches to the new width instead of teleporting, and every slot is
+     scaled, not just the active ones, so a slot that comes into use is already in step. */
+  function reflow() {
+    var next = spreadFor();
+    if (Math.abs(next - spreadX) < 0.01) return;
+    var ratio = next / spreadX;
+    spreadX = next;
+    for (var i = 0; i < MAX_COUNT; i++) {
+      basePos[i * 3] *= ratio;
+      targetPos[i * 3] *= ratio;
+    }
+    count = countFor(spreadX);
+    geometry.setDrawRange(0, count);
+    budgetFor(count);
+    /* The grid is laid out in columns, so its width is a function of the column count and
+       scaling it would not have widened it. It is re-laid instead. */
+    if (modeConfigs[currentMode].mode === 'grid') layout(currentMode);
+  }
+
   function resize() {
     var s = hostSize();
     camera.aspect = s.w / s.h;
     camera.updateProjectionMatrix();
     renderer.setSize(s.w, s.h, false);
+    reflow();
     syncVeil();
   }
   window.addEventListener('resize', resize);
