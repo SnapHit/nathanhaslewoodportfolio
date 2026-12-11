@@ -323,13 +323,15 @@
      of the screen this version fixes.
 
      Reach is spread plus drift, since drift carries a particle up to driftAmp times ampScale
-     past its base, about 4.6 units at the person state's amplitude and so 9.2 across. The
+     past its base, which is 3.2 times 1.45 and so 4.64 at the person state's amplitude, 9.28
+     across. The constant below is that figure and not a rounding of it, because a derivation
+     that does not reproduce its own constant is the defect, however small the gap. The
      spread only has to make up the difference, and only where there is one: at 390x844 and
      860x800 the old constants already covered the view and are left exactly as they were.
      1280x800 was 4.4 units short and moves by seven per cent. A phone in landscape was 30
      units short if the page loaded that way and 64 short if it was loaded in portrait and
      turned, because narrow is read once at startup and never read again. */
-  var DRIFT_REACH = 9.2;
+  var DRIFT_REACH = 9.28;
   var baseSpread = narrow ? 26 : 60;
   var baseCount = narrow ? 280 : 500;
   var MAX_COUNT = 700;
@@ -464,7 +466,14 @@
      mesh a reader sees at full spread is the same mesh, drawn larger. */
   var fieldGroup = new THREE.Group();
   scene.add(fieldGroup);
-  fieldGroup.add(new THREE.Points(geometry, material));
+  var points = new THREE.Points(geometry, material);
+  /* Culled off for the same reason the line mesh is. three.js computes a bounding sphere once,
+     lazily, from the seed positions at the load time spread, and reflow scales those by up to
+     3.5 times without invalidating it. Nothing today can move the group far enough off the
+     camera axis for a stale sphere to cull the field, so this is insurance rather than a fix,
+     and it costs one test per frame on a single object. */
+  points.frustumCulled = false;
+  fieldGroup.add(points);
 
   /* Connection lines: buffer allocated once, redrawn in place via setDrawRange. */
   var MAX_SEGMENTS = narrow ? 2500 : 5000;
